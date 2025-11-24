@@ -1,0 +1,1746 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Grade 5BA and the Lost Math Scrolls</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: #111;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #f5f5f5;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+    }
+
+    .wrapper {
+      text-align: center;
+    }
+
+    h1 {
+      font-size: 24px;
+      margin-bottom: 6px;
+      letter-spacing: 1px;
+    }
+
+    p {
+      font-size: 13px;
+      opacity: 0.85;
+      margin-bottom: 8px;
+    }
+
+    canvas {
+      border-radius: 10px;
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.8);
+      display: block;
+      margin: 0 auto;
+      image-rendering: pixelated;
+    }
+
+    .info {
+      margin-top: 6px;
+      font-size: 12px;
+      opacity: 0.8;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrapper">
+    <h1>Grade 5BA and the Lost Math Scrolls</h1>
+    <p>← → move · ↑ / Space / W double jump · E shoot (with Blaster) · stomp enemies · hit blocks · grab stars, magnets & blasters · R = restart</p>
+    <canvas id="game" width="960" height="540"></canvas>
+    <div class="info">Chapter 1: Hills · Chapter 2: Cave · Chapter 3: Island · Chapter 4: Summit (Boss)</div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const W = canvas.width;
+    const H = canvas.height;
+
+    const WORLD_WIDTH = 3200;
+
+    // ==== INPUT & OVERLAYS ====
+    const keys = {};
+    let startScreen = true;
+
+    let storyActive = false;
+    let currentStoryText = "";
+    let pendingNextLevel = null;
+    let pendingGameWin = false;
+
+    function clearKeys() {
+      for (const k in keys) keys[k] = false;
+    }
+
+    // ==== PLAYER & PHYSICS ====
+    const player = {
+      x: 80,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      width: 26,
+      height: 38,
+      speed: 2.8,
+      jumpStrength: -10.3,
+      onGround: false,
+      color: "#2b6ef5",
+      invincibleUntil: 0,
+      magnetUntil: 0,
+      blasterUntil: 0,
+      facing: 1,
+    };
+
+    const gravity = 0.45;
+    const maxFallSpeed = 11;
+
+    const maxJumps = 2;
+    let jumpsLeft = maxJumps;
+
+    let cameraX = 0;
+    let time = 0;
+
+    // ==== BULLETS (shooting mechanic) ====
+    let bullets = [];
+    const bulletSpeed = 7;
+    const shotCooldown = 0.35;
+    let lastShotTime = -999;
+
+    function shootBullet() {
+      if (gameOver || gameWin || questionActive || startScreen || storyActive) return;
+      if (player.blasterUntil <= time) return;
+
+      if (time - lastShotTime < shotCooldown) return;
+      lastShotTime = time;
+
+      let dir = player.facing;
+      if (keys["ArrowLeft"] || keys["a"]) dir = -1;
+      if (keys["ArrowRight"] || keys["d"]) dir = 1;
+
+      const bx = player.x + player.width / 2 + dir * 10;
+      const by = player.y + player.height / 2;
+
+      bullets.push({
+        x: bx,
+        y: by,
+        width: 10,
+        height: 6,
+        vx: dir * bulletSpeed,
+        vy: 0,
+        alive: true,
+      });
+    }
+
+    // ==== SCORE & LIVES ====
+    let score = 0;
+    let lives = 3;
+    let nextExtraLifeAt = 100;
+
+    function addScore(points) {
+      score += points;
+      while (score >= nextExtraLifeAt) {
+        lives++;
+        nextExtraLifeAt += 100;
+      }
+    }
+
+    function handleDeath() {
+      if (lives > 1) {
+        lives--;
+        loadLevel(currentLevelIndex);
+      } else {
+        gameOver = true;
+      }
+    }
+
+    // ==== LEVELS ====
+    const levels = [
+      {
+        // Level 1 – Hills
+        platforms: [
+          { x: 0,    y: 460, width: 800, height: 80 },
+          { x: 900,  y: 460, width: 700, height: 80 },
+          { x: 1800, y: 460, width: 800, height: 80 },
+          { x: 2700, y: 460, width: 500, height: 80 },
+
+          { x: 300,  y: 380, width: 120, height: 20 },
+          { x: 520,  y: 340, width: 120, height: 20 },
+          { x: 1030, y: 380, width: 120, height: 20 },
+          { x: 1250, y: 330, width: 120, height: 20 },
+          { x: 1470, y: 280, width: 120, height: 20 },
+          { x: 1900, y: 380, width: 120, height: 20 },
+          { x: 2120, y: 340, width: 120, height: 20 },
+          { x: 2340, y: 300, width: 120, height: 20 },
+          { x: 2600, y: 380, width: 120, height: 20 },
+
+          { x: 1630, y: 410, width: 140, height: 20 },
+        ],
+        enemies: [
+          { x: 450,  y: 430, width: 28, height: 28, vx: 0.9, minX: 420,  maxX: 620,  type: "ground", style: "slime", hp: 1 },
+          { x: 1180, y: 430, width: 28, height: 28, vx: 1.0, minX: 1100, maxX: 1350, type: "ground", style: "red",   hp: 1 },
+          { x: 2000, y: 430, width: 28, height: 28, vx: 1.2, minX: 1950, maxX: 2150, type: "ground", style: "skull", hp: 1 },
+          { x: 2800, y: 430, width: 28, height: 28, vx: 1.0, minX: 2760, maxX: 2950, type: "ground", style: "slime", hp: 1 },
+        ],
+        scrolls: [
+          { x: 330,  y: 340, size: 18, collected: false },
+          { x: 550,  y: 300, size: 18, collected: false },
+          { x: 1060, y: 340, size: 18, collected: false },
+
+          { x: 1280, y: 290, size: 18, collected: false },
+          { x: 1360, y: 280, size: 18, collected: false },
+          { x: 1440, y: 270, size: 18, collected: false },
+          { x: 1500, y: 240, size: 18, collected: false },
+          { x: 1560, y: 260, size: 18, collected: false },
+
+          { x: 1930, y: 340, size: 18, collected: false },
+          { x: 2150, y: 300, size: 18, collected: false },
+          { x: 2370, y: 260, size: 18, collected: false },
+          { x: 2630, y: 340, size: 18, collected: false },
+        ],
+        blocks: [
+          { x: 420,  y: 300, width: 40, height: 40, broken: false },
+          { x: 1180, y: 280, width: 40, height: 40, broken: false },
+        ],
+        powerUps: [
+          { x: 1380, y: 260, size: 22, collected: false, type: "magnet" },
+        ],
+        flag: { x: WORLD_WIDTH - 120, y: 460, width: 20, height: 80 },
+        playerStart: { x: 80, y: 0 },
+      },
+      {
+        // Level 2 – Cave
+        platforms: [
+          { x: 0,    y: 460, width: 600, height: 80 },
+          { x: 750,  y: 460, width: 500, height: 80 },
+          { x: 1400, y: 460, width: 350, height: 80 },
+          { x: 1900, y: 460, width: 300, height: 80 },
+          { x: 2400, y: 460, width: 800, height: 80 },
+
+          { x: 260,  y: 380, width: 140, height: 20 },
+          { x: 480,  y: 340, width: 140, height: 20 },
+
+          { x: 780,  y: 380, width: 140, height: 20 },
+          { x: 980,  y: 340, width: 140, height: 20 },
+
+          { x: 1280, y: 360, width: 140, height: 20 },
+          { x: 1480, y: 320, width: 140, height: 20 },
+
+          { x: 1760, y: 360, width: 140, height: 20 },
+          { x: 1960, y: 320, width: 140, height: 20 },
+
+          { x: 2240, y: 340, width: 140, height: 20 },
+          { x: 2440, y: 300, width: 140, height: 20 },
+
+          { x: 2700, y: 340, width: 140, height: 20 },
+          { x: 2900, y: 310, width: 140, height: 20 },
+
+          { x: 1700, y: 410, width: 90,  height: 20 },
+        ],
+        enemies: [
+          { x: 200,  y: 430, width: 28, height: 28, vx: 0.9, minX: 180,  maxX: 380,  type: "ground", style: "red",   hp: 1 },
+          { x: 820,  y: 430, width: 28, height: 28, vx: 1.1, minX: 780,  maxX: 1050, type: "ground", style: "skull", hp: 1 },
+          { x: 1500, y: 430, width: 28, height: 28, vx: 1.2, minX: 1450, maxX: 1700, type: "ground", style: "slime", hp: 1 },
+          { x: 2450, y: 430, width: 28, height: 28, vx: 1.1, minX: 2420, maxX: 2700, type: "ground", style: "red",   hp: 1 },
+          { x: 2900, y: 430, width: 28, height: 28, vx: 1.3, minX: 2850, maxX: 3100, type: "ground", style: "skull", hp: 1 },
+        ],
+        scrolls: [
+          { x: 290,  y: 340, size: 18, collected: false },
+          { x: 510,  y: 300, size: 18, collected: false },
+
+          { x: 810,  y: 340, size: 18, collected: false },
+          { x: 1010, y: 300, size: 18, collected: false },
+
+          { x: 1290, y: 320, size: 18, collected: false },
+          { x: 1350, y: 310, size: 18, collected: false },
+          { x: 1410, y: 300, size: 18, collected: false },
+          { x: 1510, y: 280, size: 18, collected: false },
+
+          { x: 1790, y: 320, size: 18, collected: false },
+          { x: 1850, y: 310, size: 18, collected: false },
+          { x: 1990, y: 280, size: 18, collected: false },
+
+          { x: 2270, y: 300, size: 18, collected: false },
+          { x: 2470, y: 260, size: 18, collected: false },
+
+          { x: 2730, y: 300, size: 18, collected: false },
+          { x: 2780, y: 290, size: 18, collected: false },
+          { x: 2930, y: 270, size: 18, collected: false },
+        ],
+        blocks: [],
+        powerUps: [
+          { x: 1320, y: 320, size: 22, collected: false, type: "magnet" },
+          { x: 1800, y: 320, size: 22, collected: false, type: "star" },
+          { x: 1600, y: 320, size: 22, collected: false, type: "blaster" },
+        ],
+        flag: { x: WORLD_WIDTH - 120, y: 460, width: 20, height: 80 },
+        playerStart: { x: 80, y: 0 },
+      },
+      {
+        // Level 3 – Island
+        platforms: [
+          { x: 0,    y: 460, width: 700, height: 80 },
+          { x: 900,  y: 460, width: 700, height: 80 },
+          { x: 1800, y: 460, width: 700, height: 80 },
+          { x: 2600, y: 460, width: 600, height: 80 },
+
+          { x: 220,  y: 380, width: 120, height: 20 },
+          { x: 470,  y: 340, width: 120, height: 20 },
+
+          { x: 950,  y: 380, width: 130, height: 20 },
+          { x: 1200, y: 340, width: 130, height: 20 },
+          { x: 1450, y: 300, width: 130, height: 20 },
+
+          { x: 1850, y: 380, width: 130, height: 20 },
+          { x: 2100, y: 340, width: 130, height: 20 },
+          { x: 2350, y: 300, width: 130, height: 20 },
+
+          { x: 2700, y: 360, width: 130, height: 20 },
+          { x: 2950, y: 320, width: 130, height: 20 },
+        ],
+        enemies: [
+          { x: 300,  y: 430, width: 28, height: 28, vx: 0.9, minX: 260,  maxX: 520,  type: "ground",  style: "slime", hp: 1 },
+          { x: 1000, y: 430, width: 28, height: 28, vx: 1.0, minX: 950,  maxX: 1250, type: "ground",  style: "red",   hp: 1 },
+          { x: 1900, y: 430, width: 28, height: 28, vx: 1.1, minX: 1850, maxX: 2100, type: "ground",  style: "skull", hp: 1 },
+          { x: 2650, y: 430, width: 28, height: 28, vx: 1.1, minX: 2600, maxX: 2950, type: "ground",  style: "slime", hp: 1 },
+          { x: 1500, y: 320, width: 26, height: 26, vx: 1.2, minX: 1400, maxX: 1700,
+            type: "flying", style: "bat", hp: 1, baseY: 310, amplitude: 18, flapSpeed: 0.08 },
+        ],
+        scrolls: [
+          { x: 250,  y: 340, size: 18, collected: false },
+          { x: 500,  y: 300, size: 18, collected: false },
+
+          { x: 980,  y: 340, size: 18, collected: false },
+          { x: 1230, y: 300, size: 18, collected: false },
+          { x: 1480, y: 260, size: 18, collected: false },
+
+          { x: 1880, y: 340, size: 18, collected: false },
+          { x: 1930, y: 330, size: 18, collected: false },
+          { x: 1980, y: 320, size: 18, collected: false },
+          { x: 2030, y: 310, size: 18, collected: false },
+          { x: 2130, y: 300, size: 18, collected: false },
+          { x: 2380, y: 260, size: 18, collected: false },
+
+          { x: 2730, y: 320, size: 18, collected: false },
+          { x: 2780, y: 310, size: 18, collected: false },
+          { x: 2980, y: 280, size: 18, collected: false },
+        ],
+        blocks: [
+          { x: 1000, y: 300, width: 40, height: 40, broken: false },
+          { x: 2100, y: 300, width: 40, height: 40, broken: false },
+        ],
+        powerUps: [
+          { x: 1940, y: 340, size: 22, collected: false, type: "magnet" },
+          { x: 1200, y: 320, size: 22, collected: false, type: "blaster" },
+        ],
+        flag: { x: WORLD_WIDTH - 120, y: 460, width: 20, height: 80 },
+        playerStart: { x: 80, y: 0 },
+      },
+      {
+        // Level 4 – Summit (Boss)
+        platforms: [
+          { x: 0,    y: 460, width: 700, height: 80 },
+          { x: 900,  y: 460, width: 600, height: 80 },
+          { x: 1700, y: 460, width: 500, height: 80 },
+          { x: 2400, y: 460, width: 800, height: 80 },
+
+          { x: 260,  y: 380, width: 130, height: 20 },
+          { x: 600,  y: 340, width: 130, height: 20 },
+          { x: 950,  y: 300, width: 130, height: 20 },
+          { x: 1250, y: 260, width: 130, height: 20 },
+          { x: 1600, y: 230, width: 130, height: 20 },
+          { x: 1950, y: 200, width: 130, height: 20 },
+          { x: 2250, y: 180, width: 130, height: 20 },
+          { x: 2550, y: 160, width: 130, height: 20 },
+          { x: 2850, y: 140, width: 130, height: 20 },
+        ],
+        enemies: [
+          { x: 320,  y: 430, width: 28, height: 28, vx: 1.0, minX: 280,  maxX: 560,  type: "ground",  style: "slime", hp: 1 },
+          { x: 1050, y: 430, width: 28, height: 28, vx: 1.1, minX: 1000, maxX: 1300, type: "ground",  style: "red",   hp: 1 },
+          { x: 1400, y: 260, width: 26, height: 26, vx: 1.2, minX: 1300, maxX: 1700,
+            type: "flying", style: "bat", hp: 1, baseY: 250, amplitude: 25, flapSpeed: 0.07 },
+
+          { x: 2550, y: 120, width: 60, height: 60, vx: 0.7, minX: 2480, maxX: 2850,
+            type: "boss", style: "boss", hp: 8 }
+        ],
+        scrolls: [
+          { x: 280,  y: 340, size: 18, collected: false },
+          { x: 630,  y: 300, size: 18, collected: false },
+
+          { x: 980,  y: 260, size: 18, collected: false },
+          { x: 1280, y: 220, size: 18, collected: false },
+
+          { x: 1630, y: 190, size: 18, collected: false },
+          { x: 1700, y: 185, size: 18, collected: false },
+          { x: 1780, y: 180, size: 18, collected: false },
+          { x: 1980, y: 170, size: 18, collected: false },
+          { x: 2050, y: 165, size: 18, collected: false },
+          { x: 2120, y: 160, size: 18, collected: false },
+
+          { x: 2280, y: 150, size: 18, collected: false },
+          { x: 2580, y: 130, size: 18, collected: false },
+
+          { x: 2880, y: 110, size: 18, collected: false },
+          { x: 2920, y: 110, size: 18, collected: false },
+        ],
+        blocks: [
+          { x: 1000, y: 260, width: 40, height: 40, broken: false },
+          { x: 2100, y: 220, width: 40, height: 40, broken: false },
+        ],
+        powerUps: [
+          { x: 1980, y: 190, size: 22, collected: false, type: "magnet" },
+          { x: 1500, y: 230, size: 22, collected: false, type: "blaster" },
+        ],
+        flag: { x: WORLD_WIDTH - 160, y: 140, width: 20, height: 80 },
+        playerStart: { x: 80, y: 0 },
+      },
+    ];
+
+    const chapterTexts = [
+      "Chapter 1 – The Hills of 5BA\n\nThe first math scrolls were hidden in the green hills outside Summit International School. As 5BA raced across the fields, they stomped number monsters and collected the ancient scrolls.\n\nAt the top of the hill, a stone gate glowed with symbols. When the class answered the long division riddle, the gate opened… revealing a dark cave entrance beneath the school.",
+      "Chapter 2 – The Cave of Echoing Answers\n\nInside the cave, every step echoed like a pencil tapping on a test paper. Glowing crystals lit the way as more scrolls floated above rocky platforms.\n\nDeep in the cave, 5BA discovered a secret tunnel that led all the way to the sea. A small boat waited at an underground dock, marked with the symbol of the Math Scrolls.",
+      "Chapter 3 – The Island of Puzzles\n\nThe boat carried 5BA to a hidden island surrounded by blue water and wooden docks. Strange creatures guarded the next set of scrolls, but they were no match for the class’s long division skills.\n\nOn the highest dock, the students found a final riddle pointing to a distant mountain called The Summit. Legend said the last scrolls were hidden high on its snowy peak.",
+      "Chapter 4 – The Summit of Numbers\n\nClimbing the rocky paths of The Summit, 5BA faced their toughest challenges yet. Monsters guarded every ledge, and some even flew through the thin mountain air. A powerful boss monster roamed near the peak, protecting the final scroll.\n\nWith quick jumps, clever strategies, and carefully solved division problems, the class defeated the boss and reached the summit. The last Math Scroll shone with golden light. With all the scrolls recovered, 5BA became the official Guardians of the Math Scrolls… and no long division test would ever scare them again!"
+    ];
+
+    let platforms = [];
+    let enemies = [];
+    let scrolls = [];
+    let blocks = [];
+    let powerUps = [];
+    let flag = null;
+
+    let currentLevelIndex = 0;
+
+    let scrollScore = 0;
+    let totalScrollsAll = levels.reduce((sum, lvl) => sum + lvl.scrolls.length, 0);
+
+    let gameOver = false;
+    let gameWin = false;
+
+    // ==== MATH QUESTIONS (LONG DIVISION) ====
+    let questionActive = false;
+    let currentQuestion = null;
+    let answerInput = "";
+    let questionFeedback = "";
+
+    function deepClone(obj) {
+      return JSON.parse(JSON.stringify(obj));
+    }
+
+    function generateDivisionQuestion(levelIndex) {
+      // Level 0,1: 1-digit divisor, 4-digit dividend, no remainder
+      // Level 2,3: 2-digit divisor, 4-digit dividend, no remainder
+      let divisor, quotient, dividend;
+      let attempts = 0;
+      while (true) {
+        attempts++;
+        if (levelIndex <= 1) {
+          divisor = randomInt(2, 9);
+          quotient = randomInt(100, 999);
+        } else {
+          divisor = randomInt(10, 99);
+          quotient = randomInt(10, 99);
+        }
+        dividend = divisor * quotient;
+        if (dividend >= 1000 && dividend <= 9999) {
+          return { dividend, divisor, answer: quotient };
+        }
+        if (attempts > 1000) {
+          return { dividend: 1440, divisor: 12, answer: 120 };
+        }
+      }
+    }
+
+    function startQuestion() {
+      questionActive = true;
+      answerInput = "";
+      questionFeedback = "";
+      clearKeys();
+      currentQuestion = generateDivisionQuestion(currentLevelIndex);
+    }
+
+    function submitAnswer() {
+      if (!currentQuestion) return;
+      const num = parseInt(answerInput, 10);
+      if (!isNaN(num) && num === currentQuestion.answer) {
+        questionFeedback = "Correct!";
+        questionActive = false;
+        currentQuestion = null;
+        answerInput = "";
+        clearKeys();
+
+        const chapterIndex = currentLevelIndex;
+        if (currentLevelIndex === levels.length - 1) {
+          currentStoryText = chapterTexts[chapterIndex];
+          storyActive = true;
+          pendingGameWin = true;
+        } else {
+          currentStoryText = chapterTexts[chapterIndex];
+          storyActive = true;
+          pendingNextLevel = currentLevelIndex + 1;
+        }
+      } else {
+        questionFeedback = "Incorrect, try again.";
+        answerInput = "";
+      }
+    }
+
+    function isGround(p) {
+      return p.height >= 60 && p.y >= 440;
+    }
+
+    // ==== POWER-UPS ====
+    function spawnStarFromBlock(b) {
+      const size = 22;
+      powerUps.push({
+        x: b.x + b.width / 2 - size / 2,
+        y: b.y - size - 4,
+        size: size,
+        collected: false,
+        type: "star",
+      });
+    }
+
+    function applyPowerUp(pu) {
+      if (pu.type === "star") {
+        player.invincibleUntil = time + 14;
+        addScore(50);
+      } else if (pu.type === "magnet") {
+        player.magnetUntil = time + 14;
+        addScore(30);
+      } else if (pu.type === "blaster") {
+        player.blasterUntil = time + 90;
+        addScore(40);
+      }
+    }
+
+    function updatePowerUps() {
+      if (gameOver || gameWin || questionActive || startScreen || storyActive) return;
+
+      for (let pu of powerUps) {
+        if (pu.collected) continue;
+        const box = { x: pu.x, y: pu.y, width: pu.size, height: pu.size };
+        if (rectsOverlap(player, box)) {
+          pu.collected = true;
+          applyPowerUp(pu);
+        }
+      }
+    }
+
+    function loadLevel(index) {
+      const lvl = levels[index];
+
+      platforms = deepClone(lvl.platforms);
+      enemies   = deepClone(lvl.enemies);
+      scrolls   = deepClone(lvl.scrolls);
+      blocks    = deepClone(lvl.blocks || []);
+      powerUps  = deepClone(lvl.powerUps || []);
+      flag      = deepClone(lvl.flag);
+
+      player.x = lvl.playerStart.x;
+      player.y = lvl.playerStart.y;
+      player.vx = 0;
+      player.vy = 0;
+      player.onGround = false;
+      jumpsLeft = maxJumps;
+      player.invincibleUntil = 0;
+      player.magnetUntil = 0;
+      player.blasterUntil = 0;
+      player.facing = 1;
+      cameraX = 0;
+
+      bullets = [];
+      lastShotTime = -999;
+
+      questionActive = false;
+      currentQuestion = null;
+      answerInput = "";
+      questionFeedback = "";
+      storyActive = false;
+      pendingNextLevel = null;
+      pendingGameWin = false;
+      clearKeys();
+    }
+
+    function resetGame() {
+      currentLevelIndex = 0;
+      scrollScore = 0;
+      score = 0;
+      lives = 3;
+      nextExtraLifeAt = 100;
+      gameOver = false;
+      gameWin = false;
+      questionActive = false;
+      currentQuestion = null;
+      answerInput = "";
+      questionFeedback = "";
+      startScreen = true;
+      storyActive = false;
+      pendingNextLevel = null;
+      pendingGameWin = false;
+      jumpsLeft = maxJumps;
+      player.invincibleUntil = 0;
+      player.magnetUntil = 0;
+      player.blasterUntil = 0;
+      player.facing = 1;
+      bullets = [];
+      lastShotTime = -999;
+      loadLevel(currentLevelIndex);
+    }
+
+    function tryJump() {
+      if (jumpsLeft > 0) {
+        player.vy = player.jumpStrength;
+        player.onGround = false;
+        jumpsLeft--;
+      }
+    }
+
+    function rectsOverlap(a, b) {
+      return !(
+        a.x + a.width <= b.x ||
+        a.x >= b.x + b.width ||
+        a.y + a.height <= b.y ||
+        a.y >= b.y + b.height
+      );
+    }
+
+    function randomInt(min, max) {
+      return Math.floor(Math.random() * (max - min + 1)) + min;
+    }
+
+    // ==== BULLET UPDATE ====
+    function updateBullets() {
+      if (gameOver || gameWin || questionActive || startScreen || storyActive) return;
+
+      for (let b of bullets) {
+        if (!b.alive) continue;
+        b.x += b.vx;
+        b.y += b.vy;
+
+        if (b.x < -100 || b.x > WORLD_WIDTH + 100 || b.y < -100 || b.y > H + 100) {
+          b.alive = false;
+        }
+      }
+
+      for (let i = enemies.length - 1; i >= 0; i--) {
+        const e = enemies[i];
+        const eBox = { x: e.x, y: e.y, width: e.width, height: e.height };
+
+        for (let j = 0; j < bullets.length; j++) {
+          const b = bullets[j];
+          if (!b.alive) continue;
+          const bBox = { x: b.x, y: b.y, width: b.width, height: b.height };
+          if (rectsOverlap(eBox, bBox)) {
+            b.alive = false;
+
+            if (e.type === "boss") {
+              e.hp -= 1;
+              addScore(5);
+              if (e.hp <= 0) {
+                enemies.splice(i, 1);
+                addScore(100);
+              }
+            } else {
+              enemies.splice(i, 1);
+              addScore(20);
+            }
+            break;
+          }
+        }
+      }
+
+      bullets = bullets.filter(b => b.alive);
+    }
+
+    // ==== PLAYER UPDATE ====
+    function updatePlayer() {
+      if (gameOver || gameWin) return;
+
+      player.vx = 0;
+      if (keys["ArrowLeft"] || keys["a"]) {
+        player.vx = -player.speed;
+        player.facing = -1;
+      }
+      if (keys["ArrowRight"] || keys["d"]) {
+        player.vx = player.speed;
+        player.facing = 1;
+      }
+
+      player.vy += gravity;
+      if (player.vy > maxFallSpeed) player.vy = maxFallSpeed;
+
+      const prevBottom = player.y + player.height;
+      const prevTop = player.y;
+
+      player.x += player.vx;
+      handleHorizontalCollisions();
+
+      player.y += player.vy;
+      player.onGround = false;
+      handleVerticalCollisions(prevBottom, prevTop);
+
+      if (player.x < 0) player.x = 0;
+      if (player.x + player.width > WORLD_WIDTH) {
+        player.x = WORLD_WIDTH - player.width;
+      }
+
+      if (player.y > H + 200) {
+        handleDeath();
+      }
+
+      const flagBox = {
+        x: flag.x,
+        y: flag.y - flag.height - 40,
+        width: flag.width + 40,
+        height: flag.height + 80,
+      };
+
+      if (!questionActive && !gameOver && !gameWin && rectsOverlap(player, flagBox)) {
+        if (currentLevelIndex === 3 && enemies.some(e => e.type === "boss")) {
+          return;
+        }
+        startQuestion();
+      }
+    }
+
+    function handleHorizontalCollisions() {
+      const playerBox = { ...player };
+      for (let p of platforms) {
+        if (!isGround(p)) continue;
+        const plat = { x: p.x, y: p.y, width: p.width, height: p.height };
+        if (rectsOverlap(playerBox, plat)) {
+          if (player.vx > 0) {
+            player.x = p.x - player.width;
+          } else if (player.vx < 0) {
+            player.x = p.x + p.width;
+          }
+        }
+      }
+
+      for (let b of blocks) {
+        if (b.broken) continue;
+        const rect = { x: b.x, y: b.y, width: b.width, height: b.height };
+        if (rectsOverlap(playerBox, rect)) {
+          if (player.vx > 0) {
+            player.x = b.x - player.width;
+          } else if (player.vx < 0) {
+            player.x = b.x + b.width;
+          }
+        }
+      }
+    }
+
+    function handleVerticalCollisions(prevBottom, prevTop) {
+      for (let p of platforms) {
+        const plat = { x: p.x, y: p.y, width: p.width, height: p.height };
+
+        if (isGround(p)) {
+          if (rectsOverlap(player, plat)) {
+            if (player.vy > 0) {
+              player.y = p.y - player.height;
+              player.vy = 0;
+              player.onGround = true;
+              jumpsLeft = maxJumps;
+            } else if (player.vy < 0) {
+              player.y = p.y + p.height;
+              player.vy = 0;
+            }
+          }
+        } else {
+          const nowBottom = player.y + player.height;
+          const horizontallyInside =
+            player.x + player.width > p.x && player.x < p.x + p.width;
+
+          if (
+            player.vy > 0 &&
+            horizontallyInside &&
+            prevBottom <= p.y &&
+            nowBottom >= p.y
+          ) {
+            player.y = p.y - player.height;
+            player.vy = 0;
+            player.onGround = true;
+            jumpsLeft = maxJumps;
+          }
+        }
+      }
+
+      for (let b of blocks) {
+        if (b.broken) continue;
+        const rect = { x: b.x, y: b.y, width: b.width, height: b.height };
+
+        if (!rectsOverlap(player, rect)) continue;
+
+        const nowBottom = player.y + player.height;
+        const nowTop = player.y;
+        const horizontallyInside =
+          player.x + player.width > b.x && player.x < b.x + b.width;
+
+        if (
+          player.vy > 0 &&
+          horizontallyInside &&
+          prevBottom <= b.y &&
+          nowBottom >= b.y
+        ) {
+          player.y = b.y - player.height;
+          player.vy = 0;
+          player.onGround = true;
+          jumpsLeft = maxJumps;
+        } else if (
+          player.vy < 0 &&
+          horizontallyInside &&
+          prevTop >= b.y + b.height &&
+          nowTop <= b.y + b.height
+        ) {
+          player.y = b.y + b.height;
+          player.vy = 0;
+          b.broken = true;
+          spawnStarFromBlock(b);
+        }
+      }
+    }
+
+    function updateEnemies() {
+      if (gameOver || gameWin || questionActive || startScreen || storyActive) return;
+
+      const invincible = player.invincibleUntil > time;
+
+      for (let i = enemies.length - 1; i >= 0; i--) {
+        const e = enemies[i];
+
+        if (e.type === "flying") {
+          e.x += e.vx;
+          if (e.x < e.minX || e.x + e.width > e.maxX) e.vx *= -1;
+          if (e.baseY !== undefined && e.amplitude !== undefined && e.flapSpeed !== undefined) {
+            e.y = e.baseY + Math.sin(time * e.flapSpeed) * e.amplitude;
+          }
+        } else if (e.type === "boss") {
+          e.x += e.vx;
+          if (e.x < e.minX || e.x + e.width > e.maxX) e.vx *= -1;
+        } else {
+          e.x += e.vx;
+          if (e.x < e.minX || e.x + e.width > e.maxX) e.vx *= -1;
+        }
+
+        const eBox = { x: e.x, y: e.y, width: e.width, height: e.height };
+
+        if (rectsOverlap(player, eBox)) {
+          const playerBottom = player.y + player.height;
+          const enemyTop = e.y;
+
+          if (invincible) {
+            if (e.type === "boss") {
+              e.hp -= 2;
+              addScore(10);
+              if (e.hp <= 0) {
+                enemies.splice(i, 1);
+                addScore(100);
+              }
+            } else {
+              enemies.splice(i, 1);
+              addScore(20);
+            }
+            continue;
+          }
+
+          if (player.vy > 0 && playerBottom - enemyTop > 0 && playerBottom - enemyTop < 18) {
+            player.y = enemyTop - player.height;
+            player.vy = player.jumpStrength * 0.6;
+            player.onGround = false;
+
+            if (e.type === "boss") {
+              e.hp -= 2;
+              addScore(15);
+              if (e.hp <= 0) {
+                enemies.splice(i, 1);
+                addScore(100);
+              }
+            } else {
+              enemies.splice(i, 1);
+              addScore(20);
+            }
+            continue;
+          } else {
+            handleDeath();
+            return;
+          }
+        }
+      }
+    }
+
+    function updateScrolls() {
+      if (gameOver || gameWin || questionActive || startScreen || storyActive) return;
+
+      const magnetActive = player.magnetUntil > time;
+      const magnetRadius = 230;
+      const magnetStrength = 2.0;
+
+      const px = player.x + player.width / 2;
+      const py = player.y + player.height / 2;
+
+      for (let s of scrolls) {
+        if (s.collected) continue;
+
+        if (magnetActive) {
+          const sxCenter = s.x + s.size / 2;
+          const syCenter = s.y + s.size / 2;
+          const dx = px - sxCenter;
+          const dy = py - syCenter;
+          const dist = Math.hypot(dx, dy);
+
+          if (dist > 0 && dist < magnetRadius) {
+            const pull = magnetStrength / Math.max(dist, 30);
+            s.x += dx * pull;
+            s.y += dy * pull * 0.7;
+          }
+        }
+
+        const sBox = { x: s.x, y: s.y, width: s.size, height: s.size };
+        if (rectsOverlap(player, sBox)) {
+          s.collected = true;
+          scrollScore++;
+          addScore(10);
+        }
+      }
+    }
+
+    function updateCamera() {
+      const targetX = player.x + player.width / 2 - W / 2;
+      cameraX = Math.max(0, Math.min(WORLD_WIDTH - W, targetX));
+    }
+
+    function update() {
+      time += 0.05;
+
+      if (startScreen || storyActive) {
+        updateCamera();
+        return;
+      }
+      if (gameOver || gameWin) {
+        updateCamera();
+        return;
+      }
+      if (questionActive) {
+        updateCamera();
+        return;
+      }
+
+      updatePlayer();
+      updateEnemies();
+      updateScrolls();
+      updatePowerUps();
+      updateBullets();
+      updateCamera();
+    }
+
+    // ==== KEYBOARD HANDLERS ====
+    document.addEventListener("keydown", (e) => {
+      if (startScreen) {
+        if (e.key === " " || e.key === "Enter") {
+          startScreen = false;
+          clearKeys();
+        }
+        return;
+      }
+
+      if (storyActive) {
+        if (e.key === " " || e.key === "Enter") {
+          storyActive = false;
+          clearKeys();
+          if (pendingNextLevel !== null) {
+            currentLevelIndex = pendingNextLevel;
+            pendingNextLevel = null;
+            loadLevel(currentLevelIndex);
+          } else if (pendingGameWin) {
+            pendingGameWin = false;
+            gameWin = true;
+          }
+        }
+        return;
+      }
+
+      if (questionActive) {
+        if (e.key >= "0" && e.key <= "9") {
+          if (answerInput.length < 4) {
+            answerInput += e.key;
+          }
+        } else if (e.key === "Backspace") {
+          answerInput = answerInput.slice(0, -1);
+        } else if (e.key === "Enter") {
+          submitAnswer();
+        }
+        return;
+      }
+
+      keys[e.key] = true;
+
+      if (
+        (e.key === " " || e.key === "ArrowUp" || e.key === "w" || e.key === "W") &&
+        !gameOver &&
+        !gameWin
+      ) {
+        tryJump();
+      }
+
+      if (e.key === "e" || e.key === "E") {
+        shootBullet();
+      }
+
+      if ((gameOver || gameWin) && (e.key === "r" || e.key === "R")) {
+        resetGame();
+      }
+    });
+
+    document.addEventListener("keyup", (e) => {
+      if (startScreen || questionActive || storyActive) return;
+      keys[e.key] = false;
+    });
+
+    // ==== DRAW HELPERS ====
+    function toScreenX(worldX) {
+      return worldX - cameraX;
+    }
+
+    function drawBackground() {
+      const level = currentLevelIndex;
+
+      if (level === 0) {
+        ctx.fillStyle = "#87ceeb";
+        ctx.fillRect(0, 0, W, H);
+
+        ctx.save();
+        ctx.fillStyle = "#2e8b57";
+        const offset = -cameraX * 0.3;
+        ctx.beginPath();
+        ctx.moveTo(offset - 200, 380);
+        ctx.bezierCurveTo(offset + 100, 300, offset + 300, 420, offset + 600, 380);
+        ctx.bezierCurveTo(offset + 900, 340, offset + 1200, 420, offset + 1500, 380);
+        ctx.lineTo(offset + 1500, H);
+        ctx.lineTo(offset - 200, H);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        ctx.fillStyle = "white";
+        const cloudOffset = -cameraX * 0.2;
+        function cloud(x, y, scale) {
+          ctx.beginPath();
+          ctx.ellipse(x, y, 40 * scale, 25 * scale, 0, 0, Math.PI * 2);
+          ctx.ellipse(x + 30 * scale, y + 5 * scale, 35 * scale, 20 * scale, 0, 0, Math.PI * 2);
+          ctx.ellipse(x - 30 * scale, y + 5 * scale, 35 * scale, 20 * scale, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        cloud(cloudOffset + 150, 100, 1);
+        cloud(cloudOffset + 400, 70, 0.9);
+        cloud(cloudOffset + 750, 110, 1.1);
+        cloud(cloudOffset + 1100, 90, 0.8);
+        ctx.restore();
+
+      } else if (level === 1) {
+        ctx.fillStyle = "#111018";
+        ctx.fillRect(0, 0, W, H);
+
+        let caveOffset = -cameraX * 0.1;
+        ctx.save();
+        ctx.fillStyle = "#1e1630";
+        ctx.fillRect(0, 0, W, H * 0.6);
+
+        ctx.fillStyle = "#2b2240";
+        for (let i = 0; i < 8; i++) {
+          const x = caveOffset + i * 180;
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x + 40, 140);
+          ctx.lineTo(x + 80, 0);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        ctx.fillStyle = "#231a34";
+        for (let i = 0; i < 7; i++) {
+          const x = caveOffset + 80 + i * 200;
+          ctx.beginPath();
+          ctx.moveTo(x, H);
+          ctx.lineTo(x + 40, H - 100);
+          ctx.lineTo(x + 80, H);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+
+      } else if (level === 2) {
+        ctx.fillStyle = "#6ec6ff";
+        ctx.fillRect(0, 0, W, H);
+
+        ctx.fillStyle = "#1e88e5";
+        ctx.fillRect(0, H * 0.65, W, H * 0.35);
+
+        ctx.save();
+        ctx.fillStyle = "#fff59d";
+        const offset = -cameraX * 0.2;
+        ctx.beginPath();
+        ctx.moveTo(offset - 200, 420);
+        ctx.bezierCurveTo(offset + 100, 380, offset + 300, 450, offset + 600, 420);
+        ctx.bezierCurveTo(offset + 900, 390, offset + 1200, 460, offset + 1500, 430);
+        ctx.lineTo(offset + 1500, H);
+        ctx.lineTo(offset - 200, H);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        ctx.fillStyle = "#004d40";
+        for (let i = 0; i < 4; i++) {
+          const x = offset + 200 + i * 250;
+          ctx.fillRect(x, 360, 8, 40);
+          ctx.beginPath();
+          ctx.moveTo(x - 15, 360);
+          ctx.lineTo(x + 8, 330);
+          ctx.lineTo(x + 30, 360);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+
+      } else {
+        ctx.fillStyle = "#90caf9";
+        ctx.fillRect(0, 0, W, H);
+
+        const offset = -cameraX * 0.2;
+        ctx.save();
+        ctx.fillStyle = "#5d4037";
+        ctx.beginPath();
+        ctx.moveTo(offset + 50, H);
+        ctx.lineTo(offset + 520, 160);
+        ctx.lineTo(offset + 990, H);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = "#efebe9";
+        ctx.beginPath();
+        ctx.moveTo(offset + 520, 160);
+        ctx.lineTo(offset + 470, 210);
+        ctx.lineTo(offset + 570, 210);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    function drawGround() {
+      const level = currentLevelIndex;
+      for (let p of platforms) {
+        if (!isGround(p)) continue;
+        const sx = toScreenX(p.x);
+
+        if (level === 0) {
+          ctx.fillStyle = "#6b4f33";
+          ctx.fillRect(sx, p.y, p.width, p.height);
+          ctx.fillStyle = "#2e8b57";
+          ctx.fillRect(sx, p.y, p.width, 10);
+        } else if (level === 1) {
+          ctx.fillStyle = "#3b2b4d";
+          ctx.fillRect(sx, p.y, p.width, p.height);
+          ctx.fillStyle = "#4a375f";
+          ctx.fillRect(sx, p.y, p.width, 8);
+        } else if (level === 2) {
+          ctx.fillStyle = "#f4a460";
+          ctx.fillRect(sx, p.y, p.width, p.height);
+          ctx.fillStyle = "#ffe0b2";
+          ctx.fillRect(sx, p.y, p.width, 8);
+        } else {
+          ctx.fillStyle = "#5d4037";
+          ctx.fillRect(sx, p.y, p.width, p.height);
+          ctx.fillStyle = "#8d6e63";
+          ctx.fillRect(sx, p.y, p.width, 8);
+        }
+      }
+    }
+
+    function drawPlatforms() {
+      const level = currentLevelIndex;
+      for (let p of platforms) {
+        if (isGround(p)) continue;
+        const sx = toScreenX(p.x);
+
+        if (level === 0) {
+          ctx.fillStyle = "#8b4513";
+          ctx.fillRect(sx, p.y, p.width, p.height);
+          ctx.fillStyle = "#2e8b57";
+          ctx.fillRect(sx, p.y, p.width, 4);
+        } else if (level === 1) {
+          ctx.fillStyle = "#4a375f";
+          ctx.fillRect(sx, p.y, p.width, p.height);
+          ctx.fillStyle = "#6a4f82";
+          ctx.fillRect(sx, p.y, p.width, 4);
+        } else if (level === 2) {
+          ctx.fillStyle = "#795548";
+          ctx.fillRect(sx, p.y, p.width, p.height);
+          ctx.fillStyle = "#a1887f";
+          ctx.fillRect(sx, p.y, p.width, 4);
+        } else {
+          ctx.fillStyle = "#6d4c41";
+          ctx.fillRect(sx, p.y, p.width, p.height);
+          ctx.fillStyle = "#bcaaa4";
+          ctx.fillRect(sx, p.y, p.width, 4);
+        }
+      }
+    }
+
+    function drawBlocks() {
+      for (let b of blocks) {
+        if (b.broken) continue;
+        const sx = toScreenX(b.x);
+        ctx.fillStyle = "#8d6e63";
+        ctx.fillRect(sx, b.y, b.width, b.height);
+        ctx.strokeStyle = "#5d4037";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(sx + 2, b.y + 2, b.width - 4, b.height - 4);
+      }
+    }
+
+    function drawPlayer() {
+      const sx = toScreenX(player.x);
+      const invincible = player.invincibleUntil > time;
+      const magnetActive = player.magnetUntil > time;
+      const blasterActive = player.blasterUntil > time;
+
+      if (magnetActive) {
+        const auraRadius = 45;
+        const cx = sx + player.width / 2;
+        const cy = player.y + player.height / 2;
+        ctx.fillStyle = "rgba(100, 181, 246, 0.25)";
+        ctx.beginPath();
+        ctx.arc(cx, cy, auraRadius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = invincible ? "#ffd54f" : player.color;
+      ctx.fillRect(sx, player.y + 8, player.width, player.height - 8);
+
+      const headRadius = player.width / 2;
+      const headCenterX = sx + player.width / 2;
+      const headCenterY = player.y + 8;
+      ctx.fillStyle = "#ffcc99";
+      ctx.beginPath();
+      ctx.arc(headCenterX, headCenterY, headRadius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = invincible ? "#ff6f00" : "#ff0000";
+      ctx.fillRect(headCenterX - headRadius, headCenterY - headRadius - 4, player.width, headRadius);
+      ctx.fillRect(headCenterX, headCenterY - headRadius - 2, headRadius + 4, 6);
+
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(headCenterX - 6, headCenterY - 2, 3, 3);
+      ctx.fillRect(headCenterX + 2, headCenterY - 2, 3, 3);
+
+      if (blasterActive) {
+        ctx.fillStyle = "#64b5f6";
+        const handX = player.facing === 1 ? sx + player.width : sx - 6;
+        ctx.fillRect(handX, player.y + 20, 6, 8);
+      }
+    }
+
+    function drawEnemies() {
+      for (let e of enemies) {
+        const sx = toScreenX(e.x);
+        const cx = sx + e.width / 2;
+        const cy = e.y + e.height / 2;
+
+        if (e.type === "boss") {
+          const r = e.width / 2;
+          ctx.fillStyle = "#6a1b9a";
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "#ffffff";
+          ctx.beginPath();
+          ctx.arc(cx - 8, cy - 6, 5, 0, Math.PI * 2);
+          ctx.arc(cx + 8, cy - 6, 5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "#000000";
+          ctx.beginPath();
+          ctx.arc(cx - 8, cy - 6, 2.5, 0, Math.PI * 2);
+          ctx.arc(cx + 8, cy - 6, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "#ffeb3b";
+          ctx.beginPath();
+          ctx.moveTo(cx - r - 4, cy - 6);
+          ctx.lineTo(cx - r - 14, cy - 18);
+          ctx.lineTo(cx - r + 4, cy - 10);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.moveTo(cx + r + 4, cy - 6);
+          ctx.lineTo(cx + r + 14, cy - 18);
+          ctx.lineTo(cx + r - 4, cy - 10);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = "#ff5252";
+          for (let i = 0; i < e.hp; i++) {
+            ctx.fillRect(cx - 18 + i * 5, cy - r - 12, 3, 6);
+          }
+          continue;
+        }
+
+        if (e.type === "flying") {
+          const r = e.width / 2;
+          ctx.fillStyle = "#37474f";
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "#ffffff";
+          ctx.beginPath();
+          ctx.arc(cx - 4, cy - 3, 3, 0, Math.PI * 2);
+          ctx.arc(cx + 4, cy - 3, 3, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "#000000";
+          ctx.beginPath();
+          ctx.arc(cx - 4, cy - 3, 1.5, 0, Math.PI * 2);
+          ctx.arc(cx + 4, cy - 3, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "#ffeb3b";
+          ctx.beginPath();
+          ctx.moveTo(cx - r - 6, cy);
+          ctx.lineTo(cx - r, cy - 10);
+          ctx.lineTo(cx - r + 6, cy);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.moveTo(cx + r + 6, cy);
+          ctx.lineTo(cx + r, cy - 10);
+          ctx.lineTo(cx + r - 6, cy);
+          ctx.closePath();
+          ctx.fill();
+
+          continue;
+        }
+
+        if (e.style === "slime") {
+          ctx.fillStyle = "#43a047";
+          ctx.beginPath();
+          ctx.moveTo(sx, e.y + e.height);
+          ctx.quadraticCurveTo(
+            sx + e.width / 2,
+            e.y + e.height - 18,
+            sx + e.width,
+            e.y + e.height
+          );
+          ctx.lineTo(sx + e.width, e.y + e.height);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = "#ffffff";
+          ctx.beginPath();
+          ctx.arc(sx + 8, e.y + e.height - 12, 3, 0, Math.PI * 2);
+          ctx.arc(sx + e.width - 8, e.y + e.height - 12, 3, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "#000000";
+          ctx.beginPath();
+          ctx.arc(sx + 8, e.y + e.height - 12, 1.5, 0, Math.PI * 2);
+          ctx.arc(sx + e.width - 8, e.y + e.height - 12, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (e.style === "skull") {
+          ctx.fillStyle = "#eeeeee";
+          ctx.fillRect(sx, e.y, e.width, e.height);
+
+          ctx.fillStyle = "#000000";
+          ctx.beginPath();
+          ctx.arc(sx + 8, e.y + 10, 4, 0, Math.PI * 2);
+          ctx.arc(sx + e.width - 8, e.y + 10, 4, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillRect(sx + e.width / 2 - 4, e.y + 20, 2, 6);
+          ctx.fillRect(sx + e.width / 2, e.y + 20, 2, 6);
+          ctx.fillRect(sx + e.width / 2 + 4, e.y + 20, 2, 6);
+        } else {
+          const r = e.width / 2;
+          ctx.fillStyle = "#b71c1c";
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "#ffffff";
+          ctx.beginPath();
+          ctx.arc(cx - 5, cy - 4, 4, 0, Math.PI * 2);
+          ctx.arc(cx + 5, cy - 4, 4, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "#000000";
+          ctx.beginPath();
+          ctx.arc(cx - 5, cy - 4, 2, 0, Math.PI * 2);
+          ctx.arc(cx + 5, cy - 4, 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    function drawScrolls() {
+      for (let s of scrolls) {
+        if (s.collected) continue;
+        const sx = toScreenX(s.x);
+        const w = s.size;
+        const h = s.size * 0.7;
+
+        ctx.save();
+        ctx.translate(sx + w / 2, s.y + h / 2);
+
+        ctx.fillStyle = "#f5e6c8";
+        ctx.fillRect(-w / 2, -h / 2, w, h);
+
+        ctx.fillStyle = "#d4b98b";
+        ctx.beginPath();
+        ctx.arc(-w / 2, -h / 2, h / 4, Math.PI / 2, (3 * Math.PI) / 2);
+        ctx.arc(-w / 2, h / 2, h / 4, (3 * Math.PI) / 2, Math.PI / 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(w / 2, -h / 2, h / 4, (3 * Math.PI) / 2, Math.PI / 2, true);
+        ctx.arc(w / 2, h / 2, h / 4, Math.PI / 2, (3 * Math.PI) / 2, true);
+        ctx.fill();
+
+        ctx.strokeStyle = "#c29b68";
+        ctx.beginPath();
+        ctx.moveTo(-w / 2 + 4, -2);
+        ctx.lineTo(w / 2 - 4, -2);
+        ctx.moveTo(-w / 2 + 4, 2);
+        ctx.lineTo(w / 2 - 4, 2);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+    }
+
+    function drawPowerUps() {
+      for (let pu of powerUps) {
+        if (pu.collected) continue;
+        const sx = toScreenX(pu.x);
+        const size = pu.size;
+        const cx = sx + size / 2;
+        const cy = pu.y + size / 2;
+
+        if (pu.type === "star") {
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.rotate(0.2 * Math.sin(time));
+          ctx.fillStyle = "#ffeb3b";
+          ctx.beginPath();
+          const spikes = 5;
+          const outerRadius = size / 2;
+          const innerRadius = size / 4;
+          for (let i = 0; i < spikes * 2; i++) {
+            const r = i % 2 === 0 ? outerRadius : innerRadius;
+            const angle = (Math.PI * i) / spikes;
+            const x = Math.cos(angle) * r;
+            const y = Math.sin(angle) * r;
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        } else if (pu.type === "magnet") {
+          ctx.save();
+          ctx.translate(cx, cy);
+
+          ctx.fillStyle = "#e53935";
+          const w = size * 0.7;
+          const h = size;
+          ctx.fillRect(-w / 2, -h / 2, w / 2.2, h);
+          ctx.fillRect( w / 2 - w / 2.2, -h / 2, w / 2.2, h);
+
+          ctx.beginPath();
+          ctx.arc(0, -h / 2, w / 2, Math.PI, 0);
+          ctx.fill();
+
+          ctx.fillStyle = "#b0bec5";
+          ctx.fillRect(-w / 2, h / 2 - 4, w / 2.2, 4);
+          ctx.fillRect( w / 2 - w / 2.2, h / 2 - 4, w / 2.2, 4);
+
+          ctx.restore();
+        } else if (pu.type === "blaster") {
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.fillStyle = "#42a5f5";
+          ctx.beginPath();
+          ctx.arc(0, 0, size / 2, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "#bbdefb";
+          ctx.beginPath();
+          ctx.arc(-3, -3, size / 5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "#ffffff";
+          ctx.font = "bold 12px system-ui";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("E", 0, 1);
+          ctx.restore();
+        }
+      }
+    }
+
+    function drawBullets() {
+      for (let b of bullets) {
+        const sx = toScreenX(b.x);
+        ctx.fillStyle = "#64b5f6";
+        ctx.beginPath();
+        ctx.ellipse(
+          sx + b.width / 2,
+          b.y + b.height / 2,
+          b.width / 2,
+          b.height / 2,
+          0,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+
+        ctx.fillStyle = "rgba(144, 202, 249, 0.4)";
+        ctx.fillRect(sx - b.vx * 0.6, b.y + 1, b.width * 0.7, b.height * 0.6);
+      }
+    }
+
+    function drawFlag() {
+      const sx = toScreenX(flag.x);
+      ctx.fillStyle = "#f5f5f5";
+      ctx.fillRect(sx, flag.y - flag.height, 4, flag.height);
+
+      ctx.fillStyle = "#00c853";
+      ctx.beginPath();
+      ctx.moveTo(sx + 4, flag.y - flag.height);
+      ctx.lineTo(sx + 40, flag.y - flag.height + 12);
+      ctx.lineTo(sx + 4, flag.y - flag.height + 24);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 🔧 NEW HUD WITH TWO ROWS (NO OVERLAP)
+    function drawHUD() {
+      const barHeight = 52;
+      ctx.fillStyle = "#000000aa";
+      ctx.fillRect(0, 0, W, barHeight);
+      ctx.fillStyle = "#ffffff";
+
+      const row1Y = 22;
+      const row2Y = 40;
+
+      // Row 1: Scrolls (left), Level (center), Score (right)
+      ctx.font = "16px system-ui";
+      ctx.textAlign = "left";
+      ctx.fillText(`Scrolls: ${scrollScore}/${totalScrollsAll}`, 10, row1Y);
+
+      ctx.textAlign = "center";
+      ctx.fillText(`Level: ${currentLevelIndex + 1}/${levels.length}`, W / 2, row1Y);
+
+      ctx.textAlign = "right";
+      ctx.fillText(`Score: ${score}`, W - 10, row1Y);
+
+      // Row 2: Lives (left), Blaster (right)
+      ctx.textAlign = "left";
+      ctx.fillText(`Lives: ${lives}`, 10, row2Y);
+
+      const blasterActive = player.blasterUntil > time;
+      let label = "Blaster: OFF";
+      if (blasterActive) {
+        const remaining = Math.max(0, player.blasterUntil - time);
+        const secondsLeft = Math.ceil(remaining / 3);
+        label = `Blaster: ${secondsLeft}s`;
+      }
+      ctx.textAlign = "right";
+      ctx.font = "14px system-ui";
+      ctx.fillText(label, W - 10, row2Y);
+
+      ctx.textAlign = "start";
+    }
+
+    function drawIntroScreen() {
+      if (!startScreen) return;
+
+      ctx.fillStyle = "rgba(0, 0, 0, 0.8)";
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.textAlign = "center";
+
+      ctx.font = "32px system-ui";
+      ctx.fillText("Grade 5BA and the Lost Math Scrolls", W / 2, H / 2 - 80);
+
+      ctx.font = "18px system-ui";
+      ctx.fillText("The legendary Math Scrolls of 5BA have gone missing!", W / 2, H / 2 - 35);
+      ctx.fillText("Without them, no one can remember their long division strategies...", W / 2, H / 2 - 10);
+      ctx.fillText("Your mission: cross the hills, explore the cave, sail to the island,", W / 2, H / 2 + 20);
+      ctx.fillText("and climb The Summit to defeat the boss and recover every scroll.", W / 2, H / 2 + 45);
+
+      ctx.font = "16px system-ui";
+      ctx.fillText("At each Math Gate, solve a long division question (no remainder) to continue.", W / 2, H / 2 + 80);
+      ctx.fillText("Controls: ← → move · ↑ / Space / W double jump · E shoot (with Blaster)", W / 2, H / 2 + 105);
+      ctx.fillText("Press Space or Enter to begin the adventure.", W / 2, H / 2 + 135);
+
+      ctx.textAlign = "start";
+    }
+
+    function drawQuestionOverlay() {
+      if (!questionActive || !currentQuestion) return;
+
+      ctx.fillStyle = "rgba(0, 0, 0, 0.8)";
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.textAlign = "center";
+
+      ctx.font = "26px system-ui";
+      ctx.fillText("To open the Math Gate, solve this division:", W / 2, H / 2 - 80);
+
+      const qText = `${currentQuestion.dividend} ÷ ${currentQuestion.divisor} = ?`;
+      ctx.font = "32px system-ui";
+      ctx.fillText(qText, W / 2, H / 2 - 30);
+
+      ctx.font = "24px system-ui";
+      const answerText = answerInput.length > 0 ? answerInput : "_";
+      ctx.fillText("Your quotient: " + answerText, W / 2, H / 2 + 20);
+
+      ctx.font = "16px system-ui";
+      ctx.fillText("Type the whole-number answer (no remainder) and press Enter", W / 2, H / 2 + 55);
+
+      if (questionFeedback) {
+        ctx.font = "18px system-ui";
+        ctx.fillStyle = "#ffcc00";
+        ctx.fillText(questionFeedback, W / 2, H / 2 + 85);
+      }
+
+      ctx.textAlign = "start";
+    }
+
+    function wrapTextLines(text, maxWidth) {
+      const paragraphs = text.split("\n");
+      let allLines = [];
+      ctx.font = "20px system-ui";
+
+      for (let p of paragraphs) {
+        const trimmed = p.trim();
+        if (trimmed === "") {
+          allLines.push("");
+          continue;
+        }
+        const words = trimmed.split(" ");
+        let line = "";
+        for (let w of words) {
+          const testLine = line ? line + " " + w : w;
+          if (ctx.measureText(testLine).width > maxWidth && line) {
+            allLines.push(line);
+            line = w;
+          } else {
+            line = testLine;
+          }
+        }
+        if (line) allLines.push(line);
+      }
+      return allLines;
+    }
+
+    function drawStoryOverlay() {
+      if (!storyActive) return;
+
+      ctx.fillStyle = "rgba(0, 0, 0, 0.85)";
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.textAlign = "center";
+
+      const maxWidth = W * 0.8;
+      const lineHeight = 24;
+
+      ctx.font = "20px system-ui";
+      const lines = wrapTextLines(currentStoryText, maxWidth);
+      const totalHeight = lines.length * lineHeight;
+      let y = H / 2 - totalHeight / 2;
+
+      for (let line of lines) {
+        ctx.fillText(line, W / 2, y);
+        y += lineHeight;
+      }
+
+      ctx.font = "16px system-ui";
+      ctx.fillText("Press Space or Enter to continue.", W / 2, H - 60);
+
+      ctx.textAlign = "start";
+    }
+
+    function drawEndScreen() {
+      if (!gameOver && !gameWin) return;
+      ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = "#ffffff";
+      ctx.textAlign = "center";
+      ctx.font = "32px system-ui";
+      ctx.fillText(
+        gameWin ? "5BA has recovered all the Math Scrolls!" : "Game Over",
+        W / 2,
+        H / 2 - 20
+      );
+      ctx.font = "18px system-ui";
+      ctx.fillText(`Scrolls collected: ${scrollScore}/${totalScrollsAll}`, W / 2, H / 2 + 10);
+      ctx.fillText(`Final Score: ${score}`, W / 2, H / 2 + 35);
+
+      if (gameWin) {
+        ctx.fillText("Made by Mr. Jaco Bruwer for Gr.5BA of Summit School.", W / 2, H / 2 + 70);
+        ctx.font = "16px system-ui";
+        ctx.fillText("Press R to restart the adventure.", W / 2, H / 2 + 100);
+      } else {
+        ctx.font = "16px system-ui";
+        ctx.fillText("Press R to try again.", W / 2, H / 2 + 70);
+      }
+
+      ctx.textAlign = "start";
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, W, H);
+      drawBackground();
+      drawGround();
+      drawPlatforms();
+      drawBlocks();
+      drawScrolls();
+      drawPowerUps();
+      drawEnemies();
+      drawPlayer();
+      drawBullets();
+      drawFlag();
+      drawHUD();
+      drawIntroScreen();
+      drawQuestionOverlay();
+      drawStoryOverlay();
+      drawEndScreen();
+    }
+
+    function loop() {
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    loadLevel(0);
+    loop();
+  </script>
+</body>
+</html>
